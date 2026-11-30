@@ -2,13 +2,16 @@ import datetime
 import itertools
 import warnings
 from collections import defaultdict
+from copy import deepcopy
 from functools import partial
 from typing import Callable
 
+import igraph as ig
 import numpy as np
 import scipy.sparse as spr
 from sklearn.metrics.pairwise import cosine_similarity
 
+from turftopic.base import ContextualModel
 from turftopic.hierarchical import TopicNode
 from turftopic.vectorizers.merging import UnionVectorizer
 
@@ -73,6 +76,71 @@ def merge_from_history(
             axis=0,
         )
     return new_components
+
+
+def merge_models(
+    models: ContextualModel,
+    match_threshold=0.7,
+    merge_method: str | Callable = "asymmetric_mean",
+    weighted=True,
+    return_merge_graph: bool = False,
+):
+
+    if len(models) == 0:
+        raise ValueError("List is empty, cannot merge zero topic models.")
+    if not all([hasattr(model, "merge_with") for model in models]):
+        raise ValueError(
+            "Models do not all have a merge_with method, cannot merge"
+        )
+    model = deepcopy(models[0])
+    node_labels = list(model.topic_names)
+    vertex_components = model.components_.tolist()
+    vocabs = [model.get_vocab()] * len(model.components_)
+    stage = [0] * len(node_labels)
+    pointer = 0
+    edges = []
+    for i_model, new_model in enumerate(models[1:]):
+        model.merge_with(
+            new_model,
+            match_threshold=match_threshold,
+            merge_method=merge_method,
+            weighted=weighted,
+        )
+        orig_to, new_to = model.merge_history_
+        for orig_index, joint_index in enumerate(orig_to):
+            edges.append(
+                (
+                    orig_index + pointer,
+                    joint_index + pointer + len(orig_to) + len(new_to),
+                )
+            )
+        pointer += len(orig_to)
+        for new_index, joint_index in enumerate(new_to):
+            edges.append(
+                (
+                    new_index + pointer,
+                    joint_index + pointer + len(new_to),
+                )
+            )
+        pointer += len(new_to)
+        node_labels += new_model.topic_names
+        vertex_components.extend(new_model.components_.tolist())
+        vocabs.extend([new_model.get_vocab()] * len(new_model.components_))
+        node_labels += model.topic_names
+        vocabs.extend([model.get_vocab()] * len(model.components_))
+        vertex_components.extend(model.components_.tolist())
+        stage.extend([(i_model + 1) * 2 - 1] * len(new_to))
+        stage.extend([(i_model + 1) * 2] * (len(model.topic_names)))
+    n_vertices = len(node_labels)
+    g = ig.Graph(n_vertices, edges, directed=True)
+    g.vs["name"] = node_labels
+    g.vs["stage"] = stage
+    g.vs["vocab"] = vocabs
+    g.vs["components"] = vertex_components
+    if return_merge_graph:
+        return model, g
+    else:
+        return model
 
 
 def symmetric_merge(
@@ -160,6 +228,10 @@ def symmetric_merge(
 
 def keep_first(a, axis=0):
     return np.take(a, 0, axis=axis)
+
+
+def keep_last(a, axis=0):
+    return np.take(a, -1, axis=axis)
 
 
 def asymmetric_merge(
@@ -269,6 +341,7 @@ NAMED_METHODS = {
     "keep_first": partial(
         asymmetric_merge, sim_fn=safe_cosine, agg=keep_first
     ),
+    "keep_last": partial(asymmetric_merge, sim_fn=safe_cosine, agg=keep_last),
     "asymmetric_mean": partial(
         asymmetric_merge, sim_fn=safe_cosine, agg=nanaverage
     ),
@@ -394,3 +467,67 @@ def merge_hierarchies(
         )
         joint_children.append(child)
     return TopicNode(joint_model, path=(), children=joint_children)
+
+
+def plot_merge_graph(merge_graph: ig.Graph):
+    try:
+        import plotly.express as px
+        import plotly.graph_objects as go
+    except (ImportError, ModuleNotFoundError) as e:
+        raise ModuleNotFoundError(
+            "Please install plotly if you intend to use plots in Turftopic."
+        ) from e
+    nr_vertices = len(merge_graph.vs["name"])
+    layout = merge_graph.layout(layout="sugiyama")
+    position = {
+        k: (layout[k][0], merge_graph.vs["stage"][k])
+        for k in range(nr_vertices)
+    }
+    E = [e.tuple for e in merge_graph.es]  # list of edges
+    L = len(merge_graph.vs["name"])
+    Y = [layout[k][1] for k in range(nr_vertices)]
+    Xn = [position[k][0] for k in range(L)]
+    Yn = [position[k][1] for k in range(L)]
+    Xe = []
+    Ye = []
+    for edge in E:
+        Xe += [position[edge[0]][0], position[edge[1]][0], None]
+        Ye += [position[edge[0]][1], position[edge[1]][1], None]
+    names = [
+        (
+            ", ".join(name.split("_")[1:4]).title()
+            if name[0].isdigit()
+            else name
+        )
+        for name in merge_graph.vs["name"]
+    ]
+    fig = px.scatter(
+        x=Yn,
+        y=Xn,
+        text=names,
+        color=Xn,
+        color_continuous_scale=px.colors.cyclical.Phase,
+    ).update_traces(mode="markers+text", zorder=1)
+    fig = fig.add_trace(
+        go.Scatter(
+            x=Ye,
+            y=Xe,
+            mode="lines",
+            line=dict(color="rgb(210,210,210)", width=1),
+            hoverinfo="none",
+            showlegend=False,
+        )
+    )
+    fig = fig.update_layout(
+        template="plotly_white",
+        font=dict(color="black", family="Roboto Mono"),
+        margin=dict(r=5, l=5, t=5, b=5),
+        width=100 * max(merge_graph.vs["stage"]),
+    )
+    fig = fig.update_traces(
+        textposition="top center",
+        marker=dict(size=10, line=dict(width=1, color="black")),
+    )
+    fig = fig.update_xaxes(visible=False)
+    fig = fig.update_yaxes(visible=False)
+    return fig

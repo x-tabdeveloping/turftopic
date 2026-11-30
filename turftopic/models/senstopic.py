@@ -21,6 +21,7 @@ from turftopic.dynamic import DynamicTopicModel
 from turftopic.encoders.multimodal import MultimodalEncoder
 from turftopic.hierarchical import TopicNode
 from turftopic.merging import merge_hierarchies
+from turftopic.merging import merge_models as _merge_models
 from turftopic.models._snmf import SNMF
 from turftopic.multimodal import (
     ImageRepr,
@@ -197,6 +198,7 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
             )
             status.update("Calculating components")
             self.decomposition.fit(embeddings)
+            self.topic_vectors_ = self.decomposition.components_
             console.log("Components calculated.")
             status.update("Extracting terms.")
             vocab = self.vectorizer.fit(raw_documents).get_feature_names_out()
@@ -268,6 +270,7 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
             )
             status.update("Decomposing embeddings")
             doc_topic = self.decomposition.fit_transform(self.embeddings, y=y)
+            self.topic_vectors_ = self.decomposition.components_
             console.log("Decomposition done.")
             status.update("Extracting terms.")
             vocab = self.vectorizer.fit(raw_documents).get_feature_names_out()
@@ -391,6 +394,7 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
         weighted: bool, default True
             Indicates whether the merge aggregation should be weighted by the number of documents the
             two models have seen.
+
         Returns
         -------
         ndarray of shape (n_documents, n_topics)
@@ -452,6 +456,7 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
                 weighted=weighted,
             )
         )
+        self.topic_vectors_ = self.decomposition.components_
         if isinstance(merge_method, str) and (merge_method == "keep_first"):
             n_diff = self.decomposition.n_components - self.n_components_
             # Updating topic names:
@@ -626,6 +631,7 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
                 weighted=weighted,
             )
         )
+        self.topic_vectors_ = self.decomposition.components_
         vocab_topic = self.decomposition.transform(self.vocab_embeddings)
         self.axial_components_ = vocab_topic.T
         if self.feature_importance == "axial":
@@ -661,6 +667,7 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
         match_threshold=0.7,
         merge_method: str | Callable = "asymmetric_mean",
         weighted=True,
+        return_merge_graph: bool = False,
     ):
         """Merges multiple SensTopic models together.
         The original models will not be modified.
@@ -682,23 +689,23 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
         weighted: bool, default True
             Indicates whether the merge aggregation should be weighted by the number of documents the
             two models have seen.
+        return_merge_graph: bool, default = False
+            Indicates whether the merge graph should be returned.
 
         Returns
         -------
         SensTopic
             Merged model.
+        Graph (OPTIONAL)
+            igraph directed Graph over merges.
         """
-        if len(models) == 0:
-            raise ValueError("List is empty, cannot merge zero topic models.")
-        model = deepcopy(models[0])
-        for new_model in models[1:]:
-            model.merge_with(
-                new_model,
-                match_threshold=match_threshold,
-                merge_method=merge_method,
-                weighted=weighted,
-            )
-        return model
+        return _merge_models(
+            models,
+            match_threshold,
+            merge_method,
+            weighted,
+            return_merge_graph,
+        )
 
     def transform(self, raw_documents, embeddings=None):
         if embeddings is None:
@@ -744,6 +751,7 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
             )
             status.update("Decomposing embeddings")
             doc_topic = self.decomposition.fit_transform(self.embeddings, y=y)
+            self.topic_vectors_ = self.decomposition.components_
             console.log("Decomposition done.")
             status.update("Extracting terms.")
             vocab = self.vectorizer.fit(raw_documents).get_feature_names_out()
