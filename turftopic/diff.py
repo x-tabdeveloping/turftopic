@@ -210,7 +210,7 @@ class TopicDiff:
                 "Merge": "\n + ".join(topics_to_merge),
                 "Fighting Words": _fw.get(node.i, list()),
                 "Incoming": i_o["incoming"],
-                "Outgoing": i_o["incoming"],
+                "Outgoing": i_o["outgoing"],
                 "Rank Difference": _rankdiff.get(node.i, list()),
                 "Difference Vector": _diffvec.get(node.i, list()),
             }
