@@ -1,5 +1,6 @@
 """This file implements semi-NMF, where doc_topic proportions are not allowed to be negative, but components are unbounded."""
 
+import random
 import warnings
 from typing import Callable, Optional
 
@@ -33,16 +34,36 @@ except ModuleNotFoundError:
 
 
 def init_G(
-    X, n_components: int, constant=0.2, random_state=None
+    X, n_components: int, constant=0.2, random_state=None, init_method="kmeans"
 ) -> np.ndarray:
     """Returns W"""
     if n_components > X.shape[1]:
         return np.random.default_rng(random_state).normal(
             0, 1, size=(X.shape[1], n_components)
         )
-    kmeans = KMeans(n_components, random_state=random_state).fit(X.T)
+    if init_method == "kmeans":
+        kmeans = KMeans(n_components, random_state=random_state).fit(X.T)
+        labels = kmeans.labels_
+    elif init_method == "emeans":
+        try:
+            from faiss.contrib.e_means import NumpyEmeans
+        except ModuleNotFoundError as e:
+            raise ModuleNotFoundError(
+                "Couldn't import e-means. Install faiss to be able to use it. See instructions here: https://github.com/facebookresearch/faiss/tree/main/contrib/e_means"
+            ) from e
+        seed = (
+            random_state
+            if random_state is not None
+            else random.randint(0, 10_000)
+        )
+        em = NumpyEmeans(X.T.shape[1], n_components, seed=seed)
+        centroids, labels = em.train(X.T)
+    else:
+        raise ValueError(
+            f"init_method must be 'kmeans' or 'emeans', got {init_method}"
+        )
     # n_components, n_columns
-    G = safe_binarize(kmeans.labels_, classes=np.arange(n_components))
+    G = safe_binarize(labels, classes=np.arange(n_components))
     return G + constant
 
 
@@ -270,6 +291,7 @@ class SNMF(TransformerMixin, BaseEstimator):
         sparsity: float = 0.0,
         F=None,
         G=None,
+        init_method="kmeans",
         verbose: bool = False,
     ):
         self.n_components = n_components
@@ -283,6 +305,7 @@ class SNMF(TransformerMixin, BaseEstimator):
         self.G = G
         self.freeze_G = False
         self.freeze_F = False
+        self.init_method = init_method
         if self.F is not None:
             self.components_ = np.array(F).T
             self.freeze_F = True
@@ -291,7 +314,12 @@ class SNMF(TransformerMixin, BaseEstimator):
 
     def fit_transform(self, X: np.ndarray, y=None):
         if self.G is None:
-            G = init_G(X.T, self.n_components, random_state=self.random_state)
+            G = init_G(
+                X.T,
+                self.n_components,
+                random_state=self.random_state,
+                init_method=self.init_method,
+            )
         else:
             G = jnp.array(self.G)
         if self.F is None:
@@ -380,6 +408,7 @@ class SNMF(TransformerMixin, BaseEstimator):
             X.T,
             n_components=self.n_components,
             random_state=self.random_state,
+            init_method=self.init_method,
         )
         if F is None:
             F = self.components_.T
