@@ -40,17 +40,26 @@ NOT_MATCHING_ERROR = (
 )
 
 
-def init_snmf_auto(X, sparsity=1.0, random_state=None):
+def init_snmf_auto(X, sparsity=1.0, random_state=None, init_method="kmeans"):
     n_components_ = optimize_n_components(
         partial(bic_snmf, X=X, sparsity=sparsity),
         min_n=1,
         verbose=True,
     )
-    return SNMF(n_components_, sparsity=sparsity, random_state=random_state)
+    return SNMF(
+        n_components_,
+        sparsity=sparsity,
+        random_state=random_state,
+        init_method=init_method,
+    )
 
 
 def bic_snmf(
-    n_components: int, sparsity: float, X, random_state: int = 42
+    n_components: int,
+    sparsity: float,
+    X,
+    random_state: int = 42,
+    init_method="kmeans",
 ) -> float:
     if n_components == 0:
         rss = np.square(np.linalg.norm(X))
@@ -61,6 +70,7 @@ def bic_snmf(
         random_state=42,
         verbose=False,
         progress_bar=False,
+        init_method=init_method,
     )
     G = decomp.fit_transform(X)
     return decomp.bic(X, G=G)
@@ -111,6 +121,10 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
         while lower values will distribute topics across documents.
     multilevel: bool, default False
         If True, the model will also contain subtopics for each topic.
+    init_method: "kmeans" or "emeans", default "kmeans"
+        Indicates whether initialization should use the kmeans or emeans algorithm.
+        Note that for 'emeans' you have to install Faiss first.
+        See instructions here: https://github.com/facebookresearch/faiss/tree/main/contrib/e_means
     trf_kwargs: dict, default None
         Keyword arguments to apply when loading the Encoder model.
     encode_kwargs: dict, default None
@@ -131,6 +145,7 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
         random_state: Optional[int] = None,
         sparsity: float = 1,
         multilevel: bool = False,
+        init_method: Literal["kmeans", "emeans"] = "kmeans",
         trf_kwargs=None,
         encode_kwargs=None,
     ):
@@ -145,6 +160,7 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
             self.vectorizer = default_vectorizer()
         else:
             self.vectorizer = vectorizer
+        self.init_method = init_method
         self.max_iter = max_iter
         self.random_state = random_state
         self.sparsity = sparsity
@@ -254,7 +270,10 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
                 status.update("Finding the number of components.")
                 self.n_components_ = optimize_n_components(
                     partial(
-                        bic_snmf, X=self.embeddings, sparsity=self.sparsity
+                        bic_snmf,
+                        X=self.embeddings,
+                        sparsity=self.sparsity,
+                        init_method=self.init_method,
                     ),
                     min_n=1,
                     verbose=True,
@@ -326,12 +345,14 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
                     _emb,
                     sparsity=self.sparsity,
                     random_state=self.random_state,
+                    init_method=self.init_method,
                 )
             else:
                 snmf = SNMF(
                     n_components=self.n_components,
                     sparsity=self.sparsity,
                     random_state=self.random_state,
+                    init_method=self.init_method,
                 )
             if snmf.n_components == 1:
                 continue
@@ -436,6 +457,7 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
                     bic_snmf,
                     X=embeddings,
                     sparsity=self.sparsity,
+                    init_method=self.init_method,
                 ),
                 min_n=1,
                 verbose=True,
@@ -735,7 +757,10 @@ class SensTopic(ContextualModel, DynamicTopicModel, MultimodalModel):
                 status.update("Finding the number of components.")
                 self.n_components_ = optimize_n_components(
                     partial(
-                        bic_snmf, X=self.embeddings, sparsity=self.sparsity
+                        bic_snmf,
+                        X=self.embeddings,
+                        sparsity=self.sparsity,
+                        init_method=self.init_method,
                     ),
                     min_n=1,
                     verbose=True,
